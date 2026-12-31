@@ -20,7 +20,75 @@ void Throws(string name, Action action, string needle)
     catch (Exception e) { failures++; Console.WriteLine($"FAIL: {name}: {e.GetType().Name}: {e.Message}"); }
 }
 
+
+// A suspended call survives destruction of every object in its original VM.
+{
+    const string source = """
+        func child(n) {
+            var label = "carried"
+            emit(n)
+            yield
+            emit(label)
+            return n + 1
+        }
+        func work() {
+            var a = 4
+            var b = child(a)
+            emit(a + b)
+            yield
+            emit(10)
+        }
+        """;
+    var seen = new List<string>();
+    MobiusState Open()
+    {
+        var m = new MobiusState(workerThreads: 0);
+        m.EnableCheckpoints();
+        m.Register("emit", args => { seen.Add(args[0]!.ToString()!); });
+        m.Execute(source);
+        return m;
+    }
+    TaskCheckpoint cp;
+    using (var m = Open())
+    using (var t = m.CreateTask("work", "rev1"))
+    {
+        Check("yield from helper", t.Resume() == TaskStep.Yielded);
+        cp = t.Save();
+        Check("debug locations", cp.Frames.Count == 2 && cp.Frames[0].Function == "child" && cp.Locals.Contains("a=4"));
+        Check("save twice", cp.Data.SequenceEqual(t.Save().Data));
+    }
+    using (var m = Open())
+    {
+        Throws("revision", () => m.CreateTask("work", "rev2", cp.Data), "mismatch");
+        Throws("damaged", () => m.CreateTask("work", "rev1", cp.Data[..^1]), "checksum");
+        using var t = m.CreateTask("work", "rev1", cp.Data);
+        Check("second pause", t.Resume() == TaskStep.Yielded);
+        Check("finished", t.Resume() == TaskStep.Completed);
+        Check("no replay", string.Join(",", seen) == "4,carried,9,10");
+        Throws("finished task", () => t.Resume(), "finished");
+        m.Execute("func richer() { var xs = [1,2]\nyield\nemit(xs[0]) }");
+        using var rich = m.CreateTask("richer", "rev1");
+        Check("array in live coroutine", rich.Resume() == TaskStep.Yielded);
+        Throws("cannot persist array", () => rich.Save(), "non-scalar");
+        Check("failed save leaves coroutine intact", rich.Resume() == TaskStep.Completed && seen[^1] == "1");
+    }
+}
+
 // Running code, globals and value conversion.
+using (var m = new MobiusState(workerThreads: 0))
+{
+    m.EnableCheckpoints();
+    m.Execute("func spin() { yield\nwhile (true) {} }\nfunc once() { yield }");
+    m.SetCountHook(1000, () => "task budget");
+    using var spin = m.CreateTask("spin", "spin1");
+    using var once = m.CreateTask("once", "once1");
+    Throws("no save before yield", () => once.Save(), "suspended");
+    Check("first task", spin.Resume() == TaskStep.Yielded);
+    Check("second task", once.Resume() == TaskStep.Yielded);
+    Throws("task instruction limit", () => spin.Resume(), "task budget");
+    Check("independent completion", once.Resume() == TaskStep.Completed);
+    m.Execute("yield");
+}
 using (var m = new MobiusState())
 {
     m.Execute("var answer = 6 * 7");

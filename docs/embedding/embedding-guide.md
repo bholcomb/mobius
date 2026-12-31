@@ -1,5 +1,7 @@
 # Embedding Guide
 
+See [host-driven tasks](tasks.md) for explicit resume, yield and persistence.
+
 This guide explains how to embed the Mobius interpreter in a C or C++
 application: managing interpreter state, executing scripts, exchanging values
 through the stack, registering native functions, and handling errors.

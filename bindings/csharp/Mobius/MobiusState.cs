@@ -69,7 +69,7 @@ public sealed class MobiusFunction : IDisposable
 /// (host functions run on interpreter threads and receive their arguments;
 /// they must not call into the state except through MobiusFunction.Call).
 /// </summary>
-public sealed unsafe class MobiusState : IDisposable
+public sealed unsafe partial class MobiusState : IDisposable
 {
     private IntPtr _state;
     private GCHandle _self;
@@ -97,6 +97,8 @@ public sealed unsafe class MobiusState : IDisposable
     public void Dispose()
     {
         if (_state == IntPtr.Zero) return;
+        if (_resuming) throw new InvalidOperationException("A task is running.");
+        while (_tasks.Count > 0) _tasks[^1].Dispose();
         Native.mobius_free_state(_state);
         _state = IntPtr.Zero;
         lock (_handles)
