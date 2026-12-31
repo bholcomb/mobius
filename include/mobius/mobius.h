@@ -42,8 +42,8 @@ extern "C" {
 
 #define MOBIUS_VERSION_MAJOR  0
 #define MOBIUS_VERSION_MINOR  3
-#define MOBIUS_VERSION_PATCH  0
-#define MOBIUS_VERSION_STRING "0.3.0"
+#define MOBIUS_VERSION_PATCH  1
+#define MOBIUS_VERSION_STRING "0.3.1"
 
 /* ====================================================================== */
 /*  Opaque state handle                                                    */
@@ -75,9 +75,9 @@ typedef enum {
 } MobiusOverrideBehavior;
 
 typedef struct {
-    size_t initial_stack_size;       /* Reserved; not used. */
-    size_t max_stack_size;           /* Reserved; not enforced. Recursion is
-                                       limited by max_call_depth. */
+    size_t initial_stack_size;       /* Starting register slots per VM. Zero uses the default. */
+    size_t max_stack_size;           /* Register slots per VM, including call scratch space.
+                                       0 = no configured limit. Independent of max_call_depth. */
     size_t max_call_depth;
     bool   strict_mode;
     bool   warn_on_conversion;
@@ -499,6 +499,11 @@ MOBIUS_API int mobius_task_new(MobiusState* state, const char* entry, const char
                               const unsigned char* data, size_t size, MobiusTask** out);
 typedef enum { MOBIUS_TASK_YIELDED, MOBIUS_TASK_COMPLETED } MobiusTaskStep;
 MOBIUS_API int mobius_task_resume(MobiusTask* task, MobiusTaskStep* step);
+/* Inspect a suspended task without creating a checkpoint. Frame zero
+ * yielded. A missing frame returns NULL. Borrowed strings last until the
+ * next inspection, resume or disposal. Locals require checkpoint metadata. */
+MOBIUS_API const char* mobius_task_frame(const MobiusTask* task, size_t index, int* line);
+MOBIUS_API const char* mobius_task_locals(MobiusTask* task);
 MOBIUS_API int mobius_task_save(MobiusTask* task, MobiusCheckpoint** out);
 MOBIUS_API void mobius_task_free(MobiusTask* task);
 MOBIUS_API const unsigned char* mobius_checkpoint_data(const MobiusCheckpoint* cp, size_t* size);

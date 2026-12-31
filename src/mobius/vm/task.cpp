@@ -93,49 +93,64 @@ std::string hoisted(const std::string& name) {
     return {};
 }
 
+void show_value(const Value& v, const std::string& name, std::string& view) {
+    if (name.empty() || name.front() == '(' || view.size() >= 4096)
+        return;
+    if (!view.empty())
+        view += ", ";
+    view += name + "=";
+    switch (v.type) {
+    case VAL_NIL:
+        view += "nil";
+        break;
+    case VAL_STRING: {
+        auto* s = v.as.string;
+        view += "\"" + std::string(s->data, std::min<size_t>(64, s->length)) + "\"";
+        break;
+    }
+    case VAL_BOOL:
+        view += v.as.boolean ? "true" : "false";
+        break;
+    case VAL_CHAR:
+        view += v.as.character;
+        break;
+    case VAL_FLOAT64:
+        view += std::to_string(v.as.double_val);
+        break;
+    case VAL_INT64:
+        view += std::to_string(v.as.i64);
+        break;
+    case VAL_UINT64:
+        view += std::to_string(v.as.u64);
+        break;
+    default:
+        view += "<";
+        view += value_type_name(v.type);
+        view += ">";
+        break;
+    }
+}
+
 void save_value(Writer& w, const Value& v, const std::string& name, std::string& view) {
     if (!hoisted(name).empty())
         return;
-    bool show = !name.empty() && name.front() != '(';
-    if (show) {
-        if (!view.empty())
-            view += ", ";
-        view += name + "=";
-    }
+    show_value(v, name, view);
     w.word((uint32_t)v.type);
     switch (v.type) {
     case VAL_NIL:
-        if (show)
-            view += "nil";
         return;
-    case VAL_STRING: {
-        auto* s = v.as.string;
-        w.text(s->data, s->length);
-        if (show)
-            view += "\"" + std::string(s->data, std::min<size_t>(64, s->length)) + "\"";
+    case VAL_STRING:
+        w.text(v.as.string->data, v.as.string->length);
         return;
-    }
     case VAL_BOOL:
         w.word(v.as.boolean ? 1 : 0);
-        if (show)
-            view += v.as.boolean ? "true" : "false";
         return;
     case VAL_CHAR:
         w.word((unsigned char)v.as.character);
-        if (show)
-            view += v.as.character;
         return;
     case VAL_FLOAT64:
-        if (show)
-            view += std::to_string(v.as.double_val);
-        break;
     case VAL_INT64:
-        if (show)
-            view += std::to_string(v.as.i64);
-        break;
     case VAL_UINT64:
-        if (show)
-            view += std::to_string(v.as.u64);
         break;
     default:
         throw std::runtime_error("Cannot checkpoint non-scalar local " + name);
@@ -258,7 +273,7 @@ void restore(MobiusVM& vm, const std::string& entry, const std::string& revision
         require(layout(p) == r.word(), "Checkpoint code changed: " + name);
         uint32_t pc = r.word();
         auto s = site(p, pc, i + 1 == depth);
-        vm.ensureRegisters(base + p->num_registers + 16);
+        require(vm.ensureRegisters(base + p->num_registers + 16), "Register stack limit exceeded");
         auto& frame = vm.callStackPush(p, base, results);
         frame.ip = p->code.data() + pc;
         for (int k = 0; k < s.count; ++k) {
@@ -286,6 +301,7 @@ int fail(MobiusState* state, const char* why) {
 
 struct MobiusTask {
     MobiusVM vm;
+    std::string view;
     std::string entry, revision;
     enum { Ready, Running, Suspended, Finished } status = Ready;
 
@@ -314,7 +330,7 @@ int mobius_task_new(MobiusState* state, const char* entry, const char* revision,
             restore(vm, entry, revision, data, size);
             task->status = MobiusTask::Suspended;
         } else {
-            vm.ensureRegisters(p->num_registers + 17);
+            require(vm.ensureRegisters(p->num_registers + 17), "Register stack limit exceeded");
             vm.callStackPush(p, 1, 1).ip = p->code.data();
         }
         *out = task.release();
@@ -345,6 +361,36 @@ int mobius_task_resume(MobiusTask* task, MobiusTaskStep* step) {
 void mobius_task_free(MobiusTask* task) {
     if (task && task->status != MobiusTask::Running)
         delete task;
+}
+
+const char* mobius_task_frame(const MobiusTask* task, size_t index, int* line) {
+    if (!task || task->status != MobiusTask::Suspended || index >= task->vm.call_depth_)
+        return nullptr;
+    const auto& frame = task->vm.call_stack_[task->vm.call_depth_ - index];
+    const auto* p = frame.proto;
+    auto pc = frame.ip - p->code.data();
+    if (line)
+        *line = pc > 0 && (size_t)pc <= p->line_info.size() ? p->line_info[pc - 1] : 0;
+    return p->name.c_str();
+}
+
+const char* mobius_task_locals(MobiusTask* task) {
+    if (!task || task->status != MobiusTask::Suspended)
+        return nullptr;
+    auto& vm = task->vm;
+    task->view.clear();
+    for (size_t i = 1; i <= vm.call_depth_ && task->view.size() < 4096; ++i) {
+        const auto& frame = vm.call_stack_[i];
+        const auto* p = frame.proto;
+        const auto it = p->task_locals.find((int)(frame.ip - p->code.data()));
+        if (it == p->task_locals.end())
+            continue;
+        int count =
+            i == vm.call_depth_ ? p->num_registers : vm.call_stack_[i + 1].base - frame.base - 1;
+        for (int k = 0; k < count && (size_t)k < it->second.size(); ++k)
+            show_value(vm.registers_[frame.base + k], it->second[k], task->view);
+    }
+    return task->view.c_str();
 }
 
 int mobius_task_save(MobiusTask* task, MobiusCheckpoint** out) {

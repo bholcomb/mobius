@@ -276,14 +276,23 @@ MobiusVM::MobiusVM(MobiusState* state)
       native_ctx_{}, last_error_(nullptr),
       source_code_(nullptr), exec_context_(nullptr),
       register_capacity_(0),
-      call_depth_(0), call_stack_capacity_(VM_INITIAL_CALL_STACK)
+      call_depth_(0), call_stack_capacity_(0)
 {
-    registers_.resize(VM_INITIAL_REGISTERS);
-    type_tags_.resize(VM_INITIAL_REGISTERS, VAL_UNKNOWN);
+    const auto& config = state->config();
+    register_limit_ = config.max_stack_size ? (int)config.max_stack_size : (std::numeric_limits<int>::max)();
+    size_t initial = config.initial_stack_size ? config.initial_stack_size : INITIAL_STACK_CAPACITY;
+    if (initial > (size_t)register_limit_) initial = (size_t)register_limit_;
+    registers_.resize(initial);
+    type_tags_.resize(initial, VAL_UNKNOWN);
+    // One frame for roughly sixteen registers. A small task can grow
+    // either stack independently, without changing the recursion limit.
+    call_stack_capacity_ = initial / 16;
+    if (call_stack_capacity_ < 8) call_stack_capacity_ = 8;
+    if (call_stack_capacity_ > 512) call_stack_capacity_ = 512;
     register_capacity_ = (int)registers_.size();
     regs_data_ = registers_.data();
     tags_data_ = type_tags_.data();
-    call_stack_ = new CallInfo[VM_INITIAL_CALL_STACK];
+    call_stack_ = new CallInfo[call_stack_capacity_];
     call_stack_[0].initUpvalues();
 
     native_ctx_.registers = registers_.data();
@@ -339,6 +348,10 @@ void MobiusVM::growRegisters(int needed) {
     // Every open upvalue is tracked in the upvalue list of the frame whose
     // register it points into, so walking live frames finds them all.
     uintptr_t old_data = (uintptr_t)registers_.data();
+    int next = register_capacity_ > register_limit_/2 ? register_limit_ : 2*register_capacity_;
+    if (needed < next) needed = next;
+    registers_.reserve(needed);
+    type_tags_.reserve(needed);
     registers_.resize(needed, Value());
     type_tags_.resize(needed, VAL_UNKNOWN);
     uintptr_t new_data = (uintptr_t)registers_.data();
@@ -497,7 +510,7 @@ int MobiusVM::execute(Prototype* proto) {
 }
 
 int MobiusVM::executeDirect(Prototype* proto) {
-    ensureRegisters(proto->num_registers + 256);
+    if (!ensureRegisters(proto->num_registers + 256)) return -1;
 
     size_t saved_call_depth = call_depth_;
     size_t saved_try_depth = try_stack_.size();
@@ -553,7 +566,7 @@ int MobiusVM::callNative(Value func, int func_reg, int nargs, int nresults) {
     int args_base = caller_base + func_reg + 1;
 
     int needed = args_base + nargs + 16;
-    ensureRegisters(needed);
+    if (!ensureRegisters(needed)) return -1;
 
     int saved_base = native_ctx_.base;
     int saved_top  = native_ctx_.top;
@@ -638,7 +651,7 @@ int MobiusVM::callFunction(CallInfo& caller, int func_reg, int nargs, int nresul
         // used to get only the call's arguments.
         Value self = func_val;
         int fn = caller.base + func_reg;
-        ensureRegisters(fn + nargs + 2);   // may move registers_: index afresh
+        if (!ensureRegisters(fn + nargs + 2)) return -1;   // may move registers_: index afresh
         for (int i = nargs; i >= 1; i--) registers_[fn + 1 + i] = registers_[fn + i];
         registers_[fn + 1] = self;
         registers_[fn] = call_mm;
@@ -667,7 +680,7 @@ int MobiusVM::callFunction(CallInfo& caller, int func_reg, int nargs, int nresul
 
     int child_base = caller.base + func_reg + 1;
     int needed = child_base + child->num_registers + 16;
-    ensureRegisters(needed);
+    if (!ensureRegisters(needed)) return -1;
     nil_omitted_params(&registers_[child_base], mf, nargs);
 
     if (!child->param_unwrap_on_entry.empty()) {
@@ -741,7 +754,7 @@ int MobiusVM::callMetamethod(const Value& table_val, MobiusString* mm_name,
     Value rhs_copy = rhs;
 
         int needed = scratch + 4;
-        ensureRegisters(needed);
+        if (!ensureRegisters(needed)) return -1;
 
     registers_[scratch]     = lhs_copy;
     registers_[scratch + 1] = rhs_copy;
@@ -812,7 +825,7 @@ int MobiusVM::callScriptMetamethod(const Value& fn, MobiusString* mm_name,
     Value fn_copy = fn;
     Value arg_copies[3];
     for (int i = 0; i < nargs; i++) arg_copies[i] = args[i];
-    ensureRegisters(scratch + 1 + nargs + child->num_registers + 16);
+    if (!ensureRegisters(scratch + 1 + nargs + child->num_registers + 16)) return -1;
 
     registers_[scratch] = fn_copy;
     int child_base = scratch + 1;
@@ -1019,7 +1032,7 @@ int MobiusVM::callTernaryMetamethod(const Value& table_val, MobiusString* mm_nam
     Value c_copy = c;
 
     int needed = scratch + 5;
-    ensureRegisters(needed);
+    if (!ensureRegisters(needed)) return -1;
 
     registers_[scratch] = a_copy;
     registers_[scratch + 1] = b_copy;
@@ -3220,7 +3233,7 @@ MOBIUS_FORCEINLINE static int vm_call_direct_impl(MobiusVM* vm, VMFrame& f, uint
     }
 
     int child_base = f.ci->base + a + 1;
-    vm->ensureRegisters(child_base + child->num_registers + 16);
+    if (!vm->ensureRegisters(child_base + child->num_registers + 16)) return -1;
 
     if (prepare_params && !child->param_unwrap_on_entry.empty()) {
         for (int i = 0; i < nargs; i++) {
@@ -3274,7 +3287,7 @@ MOBIUS_FORCEINLINE static int vm_op_call_impl(MobiusVM* vm, VMFrame& f, uint32_t
 
         Prototype* child = mf->proto;
         int child_base = f.ci->base + a + 1;
-        vm->ensureRegisters(child_base + child->num_registers + 16);
+        if (!vm->ensureRegisters(child_base + child->num_registers + 16)) return -1;
         if (MOBIUS_UNLIKELY((int)mf->param_count != nargs))
             nil_omitted_params(&vm->registers_[child_base], mf, nargs);
 
@@ -3427,7 +3440,7 @@ MOBIUS_FORCEINLINE static int vm_op_tailcall(MobiusVM* vm, VMFrame& f, uint32_t 
         vm->registers_[f.ci->base + i] = prepare_param_value(child, i, vm->registers_[src_base + i]);
     }
 
-    vm->ensureRegisters(f.ci->base + child->num_registers + 16);
+    if (!vm->ensureRegisters(f.ci->base + child->num_registers + 16)) return -1;
     if (MOBIUS_UNLIKELY(child->has_type_locks)) {
         memset(&vm->type_tags_[f.ci->base], (uint8_t)VAL_UNKNOWN, child->num_registers);
     }
@@ -4081,6 +4094,10 @@ MOBIUS_FORCEINLINE static int vm_op_spawn(MobiusVM* vm, VMFrame& f, uint32_t ins
             VM_ERROR(vm, f, "spawn: function has no bytecode prototype");
             return -1;
         }
+        if (mf->proto->num_registers + nargs + 257 > vm->register_limit_) {
+            VM_ERROR(vm, f, "Register stack limit exceeded at spawn");
+            return -1;
+        }
         // The same check as an ordinary call, raised at the spawn site. It
         // was missing: the fiber ran with missing parameters as nil (or
         // extra arguments dropped) and failed later, inside the fiber.
@@ -4127,7 +4144,7 @@ MOBIUS_FORCEINLINE static int vm_op_spawn(MobiusVM* vm, VMFrame& f, uint32_t ins
             fiber_vm.armCountHook(count_hook, count_hook_count, count_hook_userdata);
             int nargs = (int)args_copy.size();
             int needed = proto->num_registers + nargs + 256 + 1;
-            fiber_vm.ensureRegisters(needed);
+            fiber_vm.ensureRegisters(needed); // capacity checked before queuing
 
             int base = 1;
             for (int i = 0; i < nargs; i++) {

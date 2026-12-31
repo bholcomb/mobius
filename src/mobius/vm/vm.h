@@ -174,8 +174,7 @@ struct CallInfo {
 // MobiusVM — register-based bytecode virtual machine
 // ============================================================================
 
-static constexpr size_t VM_INITIAL_CALL_STACK = 512;
-static constexpr size_t VM_INITIAL_REGISTERS  = 8192;
+
 
 struct VMFrame;
 
@@ -414,8 +413,16 @@ public:
     // the label's frame mirror never has its address escape into a call.
     int handleHandlerError(size_t base_depth);
 
-    void ensureRegisters(int needed) {
-        if (MOBIUS_UNLIKELY(needed > register_capacity_)) growRegisters(needed);
+    int register_limit_;
+    bool ensureRegisters(int needed) {
+        if (MOBIUS_LIKELY(needed >= 0 && needed <= register_capacity_)) return true;
+        if (needed < 0 || needed > register_limit_) {
+            state_->setError(MOBIUS_ERROR_RUNTIME, "Register stack limit exceeded",
+                             "Increase max_stack_size", 0, 0, nullptr);
+            return false;
+        }
+        growRegisters(needed);
+        return true;
     }
     void growRegisters(int needed);   // rebases open upvalues on reallocation
 

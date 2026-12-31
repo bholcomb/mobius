@@ -1305,7 +1305,10 @@ int mobius_pcall(MobiusState* state, int nargs, int nresults) {
     int pcall_base = caller_top;
     int child_base = pcall_base + 1;
     int needed = child_base + child_proto->num_registers + 16;
-    vm->ensureRegisters(needed);
+    if (!vm->ensureRegisters(needed)) {
+        if (args != inline_args) delete[] args;
+        return -1;
+    }
 
     vm->registers_[pcall_base] = func_val;
     for (int i = 0; i < nargs; i++) {

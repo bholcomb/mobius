@@ -2657,6 +2657,7 @@ void Compiler::compileStmt(Stmt* stmt) {
             unreachable_ = true;
             break;
         case STMT_YIELD:
+            currentLine_ = stmt->as.throw_stmt.keyword.line; // make_yield_stmt stores the keyword here
             emitABC(OP_YIELD, 0, 0, 0);
             break;
         default:

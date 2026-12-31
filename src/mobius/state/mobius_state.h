@@ -65,8 +65,8 @@ typedef struct InternalError {
     bool reported;   // passed to the error handler already
 } InternalError;
 
-#define INITIAL_STACK_CAPACITY 256
-#define MAX_STACK_CAPACITY 65536
+#define INITIAL_STACK_CAPACITY 8192
+#define MAX_STACK_CAPACITY 0
 #define MAX_CALL_DEPTH 200000
 
 // ============================================================================

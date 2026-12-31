@@ -615,8 +615,6 @@ int MobiusState::callValue(const Value& function, const Value* args, int nargs,
     ScopedCurrentVMOverride bind_vm(vm);
 
     NativeCallContext* nctx = &vm->native_ctx_;
-    Value* saved_registers = nctx->registers;
-    int saved_capacity = nctx->capacity;
     int saved_base = nctx->base;
     int saved_top = nctx->top;
 
@@ -624,7 +622,7 @@ int MobiusState::callValue(const Value& function, const Value* args, int nargs,
         int scratch = activeVM() && vm->callStackTop().proto
             ? vm->callStackTop().base + vm->callStackTop().proto->num_registers
             : 0;
-        vm->ensureRegisters(scratch + nargs + 16);
+        if (!vm->ensureRegisters(scratch + nargs + 16)) return -1;
         for (int i = 0; i < nargs; i++) {
             vm->registers_[scratch + i] = args ? args[i] : Value();
         }
@@ -637,8 +635,8 @@ int MobiusState::callValue(const Value& function, const Value* args, int nargs,
         int rc = vm->invokeNative(function, nargs);
         int result_top = nctx->top;
 
-        nctx->registers = saved_registers;
-        nctx->capacity = saved_capacity;
+        nctx->registers = vm->registers_.data();
+        nctx->capacity = vm->register_capacity_;
         nctx->base = saved_base;
         nctx->top = saved_top;
 
@@ -653,8 +651,8 @@ int MobiusState::callValue(const Value& function, const Value* args, int nargs,
 
     MobiusFunction* mf = function.as.function;
     if (!mf || !mf->proto) {
-        nctx->registers = saved_registers;
-        nctx->capacity = saved_capacity;
+        nctx->registers = vm->registers_.data();
+        nctx->capacity = vm->register_capacity_;
         nctx->base = saved_base;
         nctx->top = saved_top;
         { setError(MOBIUS_ERROR_RUNTIME,
@@ -665,8 +663,8 @@ int MobiusState::callValue(const Value& function, const Value* args, int nargs,
     // Parameters with defaults may be omitted (see Prototype::min_params).
     int required = mf->proto->min_params < 0 ? (int)mf->param_count : mf->proto->min_params;
     if (nargs > (int)mf->param_count || nargs < required) {
-        nctx->registers = saved_registers;
-        nctx->capacity = saved_capacity;
+        nctx->registers = vm->registers_.data();
+        nctx->capacity = vm->register_capacity_;
         nctx->base = saved_base;
         nctx->top = saved_top;
         char buf[128];
@@ -683,7 +681,7 @@ int MobiusState::callValue(const Value& function, const Value* args, int nargs,
         : 0;
     int child_base = pcall_base + 1;
     int needed = child_base + child_proto->num_registers + 16;
-    vm->ensureRegisters(needed);
+    if (!vm->ensureRegisters(needed)) return -1;
 
     vm->registers_[pcall_base] = function;
     for (int i = 0; i < nargs; i++) {
@@ -701,8 +699,8 @@ int MobiusState::callValue(const Value& function, const Value* args, int nargs,
     if (mf->upvalues && mf->upvalue_count > 0) {
         if (!child_ci.setUpvaluesFrom(mf->upvalues, mf->upvalue_count)) {
             vm->callStackPop();
-            nctx->registers = saved_registers;
-            nctx->capacity = saved_capacity;
+            nctx->registers = vm->registers_.data();
+            nctx->capacity = vm->register_capacity_;
             nctx->base = saved_base;
             nctx->top = saved_top;
             { setError(MOBIUS_ERROR_MEMORY,
@@ -728,8 +726,8 @@ int MobiusState::callValue(const Value& function, const Value* args, int nargs,
         rc = vm->run(depth);
     }
 
-    nctx->registers = saved_registers;
-    nctx->capacity = saved_capacity;
+    nctx->registers = vm->registers_.data();
+    nctx->capacity = vm->register_capacity_;
     nctx->base = saved_base;
     nctx->top = saved_top;
 
@@ -1616,6 +1614,9 @@ void MobiusState::startRepl() {
 extern "C" {
 
 MobiusState* mobius_new_state(MobiusConfig* config) {
+    const size_t max_slots = (std::numeric_limits<int>::max)();
+    if (config && (config->initial_stack_size > max_slots || config->max_stack_size > max_slots))
+        return nullptr;
     MobiusState* state = new (std::nothrow) MobiusState(config);
     if (!state) return NULL;
     if (!state->stringPool()) {
