@@ -41,9 +41,9 @@ extern "C" {
 /* ====================================================================== */
 
 #define MOBIUS_VERSION_MAJOR  0
-#define MOBIUS_VERSION_MINOR  2
-#define MOBIUS_VERSION_PATCH  3
-#define MOBIUS_VERSION_STRING "0.2.3"
+#define MOBIUS_VERSION_MINOR  3
+#define MOBIUS_VERSION_PATCH  0
+#define MOBIUS_VERSION_STRING "0.3.0"
 
 /* ====================================================================== */
 /*  Opaque state handle                                                    */
@@ -486,6 +486,27 @@ MOBIUS_API void mobius_clear_plugin_directories(MobiusState* state);
  * Blocks until the user exits.
  */
 MOBIUS_API void mobius_start_repl(MobiusState* state);
+
+/* Cooperative tasks. Enable checkpoint metadata before compiling code
+ * whose suspended tasks will be saved. No effect on normal yield.
+ * Load the same globals first. Pass NULL,0 to start, or trusted checkpoint
+ * bytes to restore. revision identifies the exact source and environment.
+ * Free each task before its state. See docs/embedding/tasks.md. */
+typedef struct MobiusTask MobiusTask;
+typedef struct MobiusCheckpoint MobiusCheckpoint;
+MOBIUS_API void mobius_enable_checkpoints(MobiusState* state);
+MOBIUS_API int mobius_task_new(MobiusState* state, const char* entry, const char* revision,
+                              const unsigned char* data, size_t size, MobiusTask** out);
+typedef enum { MOBIUS_TASK_YIELDED, MOBIUS_TASK_COMPLETED } MobiusTaskStep;
+MOBIUS_API int mobius_task_resume(MobiusTask* task, MobiusTaskStep* step);
+MOBIUS_API int mobius_task_save(MobiusTask* task, MobiusCheckpoint** out);
+MOBIUS_API void mobius_task_free(MobiusTask* task);
+MOBIUS_API const unsigned char* mobius_checkpoint_data(const MobiusCheckpoint* cp, size_t* size);
+/* Frame zero is the yielding function, followed by its callers. NULL at end.
+ * Returned pointers are borrowed until mobius_checkpoint_free. */
+MOBIUS_API const char* mobius_checkpoint_frame(const MobiusCheckpoint* cp, size_t index, int* line);
+MOBIUS_API const char* mobius_checkpoint_locals(const MobiusCheckpoint* cp);
+MOBIUS_API void mobius_checkpoint_free(MobiusCheckpoint* cp);
 
 #ifdef __cplusplus
 }

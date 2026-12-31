@@ -94,6 +94,10 @@ struct Prototype {
     };
     std::vector<LocalVar> local_vars;
 
+    // Lexical register names at possible suspension points, keyed by
+    // the return PC. Never serialize dead temporaries after a yield.
+    std::unordered_map<int, std::vector<std::string>> task_locals;
+
     Prototype() = default;
     ~Prototype() {
         for (auto* p : protos) {

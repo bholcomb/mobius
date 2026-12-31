@@ -257,7 +257,12 @@ uint8_t Compiler::makeRK(int const_idx) {
 // ============================================================================
 
 int Compiler::emitABC(OpCode op, uint8_t a, uint8_t b, uint8_t c) {
-    return current_->proto->emitABC(op, a, b, c, currentLine_);
+    int pc = current_->proto->emitABC(op, a, b, c, currentLine_);
+    if (state_ && state_->checkpoints && (op == OP_YIELD || op == OP_CALL || op == OP_CALL_PLAIN)) {
+        auto& names = current_->proto->task_locals[pc + 1];
+        for (const auto& local : current_->locals) names.emplace_back(local.name ? local.name : "");
+    }
+    return pc;
 }
 
 int Compiler::emitABC_D64(OpCode op, uint8_t a, uint8_t b, uint8_t c, uint64_t data) {

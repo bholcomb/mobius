@@ -4065,6 +4065,10 @@ MOBIUS_FORCEINLINE static int vm_op_throw(MobiusVM* vm, VMFrame& f, uint32_t ins
 // ---- NOP ----
 // OP_SPAWN A B C -- spawn R[B] with C-1 args; R[A] = FutureValue
 MOBIUS_FORCEINLINE static int vm_op_spawn(MobiusVM* vm, VMFrame& f, uint32_t inst) {
+    if (MOBIUS_UNLIKELY(vm->host_task_)) {
+        VM_ERROR(vm, f, "A host task cannot spawn a scheduler fiber");
+        return -1;
+    }
     uint8_t b = DECODE_B(inst);
     uint8_t c = DECODE_C(inst);
     int nargs = c - 1;
@@ -4246,6 +4250,10 @@ MOBIUS_FORCEINLINE static int vm_op_spawn(MobiusVM* vm, VMFrame& f, uint32_t ins
 
 // OP_AWAIT A B -- R[A] = await future in R[B]
 MOBIUS_FORCEINLINE static int vm_op_await(MobiusVM* vm, VMFrame& f, uint32_t inst) {
+    if (MOBIUS_UNLIKELY(vm->host_task_)) {
+        VM_ERROR(vm, f, "A host task cannot await a scheduler fiber");
+        return -1;
+    }
     uint8_t b = DECODE_B(inst);
 
     Value& future_val = f.regs[b];
@@ -4833,7 +4841,18 @@ int MobiusVM::run(size_t base_depth) {
     VM_HANDLER(OP_TRY_END, vm_op_try_end)
     VM_HANDLER(OP_SPAWN, vm_op_spawn)
     VM_HANDLER(OP_AWAIT, vm_op_await)
-    VM_HANDLER(OP_YIELD, vm_op_yield)
+    VM_CASE(OP_YIELD) {
+        if (host_task_) {
+            f.ci->ip = f.ip;
+            if (count_run.enclosing || !atomic_locks_.empty()) {
+                runtimeError("Cannot yield across a native call or atomic block");
+                VM_LEAVE(-1);
+            }
+            VM_LEAVE(1);
+        }
+        vm_op_yield(this, f, inst);
+        VM_NEXT();
+    }
     VM_HANDLER(OP_SHARE, vm_op_share)
     VM_HANDLER(OP_SHARED_LOAD, vm_op_shared_load)
     VM_HANDLER(OP_SHARED_STORE, vm_op_shared_store)

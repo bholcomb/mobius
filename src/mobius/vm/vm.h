@@ -402,6 +402,8 @@ public:
     };
     std::vector<TryBlock> try_stack_;
 
+    // Only the outer host task may hand its continuation back at yield.
+    bool host_task_ = false;
     int run(size_t base_depth);
 
     void growCallStack();

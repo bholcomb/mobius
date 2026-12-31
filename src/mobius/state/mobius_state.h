@@ -168,6 +168,7 @@ private:
 
 class MOBIUS_API MobiusState {
 public:
+    bool checkpoints = false;
     struct CommonInternedStrings {
         MobiusString* empty = nullptr;
         MobiusString* nil = nullptr;
