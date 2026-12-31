@@ -52,6 +52,28 @@ public sealed unsafe partial class MobiusState
             finally { _state._resuming = false; }
         }
 
+        /// <summary>Current location, or zero if unavailable. No frame allocation.</summary>
+        public int Line(nuint depth = 0)
+        {
+            ObjectDisposedException.ThrowIf(_task == IntPtr.Zero, this);
+            return Native.mobius_task_frame(_task, depth, out int line) == null ? 0 : line;
+        }
+
+        /// <summary>Inspect a suspended call, innermost first.</summary>
+        public TaskFrame? Frame(nuint depth = 0)
+        {
+            ObjectDisposedException.ThrowIf(_task == IntPtr.Zero, this);
+            var name = Native.Utf8(Native.mobius_task_frame(_task, depth, out int line));
+            return name == null ? null : new TaskFrame(name, line);
+        }
+
+        /// <summary>Display local values without serializing or invoking user code.</summary>
+        public string Locals()
+        {
+            ObjectDisposedException.ThrowIf(_task == IntPtr.Zero, this);
+            return Native.Utf8(Native.mobius_task_locals(_task)) ?? "";
+        }
+
         /// <summary>Copy a suspended task. The returned data survives interpreter disposal.</summary>
         public TaskCheckpoint Save()
         {

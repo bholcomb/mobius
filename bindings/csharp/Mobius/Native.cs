@@ -107,8 +107,8 @@ public static unsafe class Native
 
     // ---- Constants -------------------------------------------------------
 
-    public const int MOBIUS_VERSION_MAJOR = 0, MOBIUS_VERSION_MINOR = 3, MOBIUS_VERSION_PATCH = 0;
-    public const string MOBIUS_VERSION_STRING = "0.3.0";
+    public const int MOBIUS_VERSION_MAJOR = 0, MOBIUS_VERSION_MINOR = 3, MOBIUS_VERSION_PATCH = 1;
+    public const string MOBIUS_VERSION_STRING = "0.3.1";
 
     public const int MOBIUS_OK = 0;
     public const int MOBIUS_ERROR_SYNTAX = 1;
@@ -180,6 +180,8 @@ public static unsafe class Native
     [DllImport(Lib)] public static extern void mobius_enable_checkpoints(IntPtr state);
     [DllImport(Lib)] public static extern int mobius_task_new(IntPtr state, [MarshalAs(UnmanagedType.LPUTF8Str)] string entry, [MarshalAs(UnmanagedType.LPUTF8Str)] string revision, byte* data, nuint size, out IntPtr task);
     [DllImport(Lib)] public static extern int mobius_task_resume(IntPtr task, out TaskStep step);
+    [DllImport(Lib)] public static extern byte* mobius_task_frame(IntPtr task, nuint index, out int line);
+    [DllImport(Lib)] public static extern byte* mobius_task_locals(IntPtr task);
     [DllImport(Lib)] public static extern int mobius_task_save(IntPtr task, out IntPtr checkpoint);
     [DllImport(Lib)] public static extern void mobius_task_free(IntPtr task);
     [DllImport(Lib)] public static extern byte* mobius_checkpoint_data(IntPtr checkpoint, out nuint size);

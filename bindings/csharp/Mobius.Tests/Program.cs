@@ -53,6 +53,8 @@ void Throws(string name, Action action, string needle)
     using (var t = m.CreateTask("work", "rev1"))
     {
         Check("yield from helper", t.Resume() == TaskStep.Yielded);
+        Check("live stack", t.Line() == 4 && t.Frame(1)?.Function == "work" && t.Frame(2) == null);
+        Check("live values", t.Locals().Contains("label="));
         cp = t.Save();
         Check("debug locations", cp.Frames.Count == 2 && cp.Frames[0].Function == "child" && cp.Locals.Contains("a=4"));
         Check("save twice", cp.Data.SequenceEqual(t.Save().Data));
@@ -69,11 +71,29 @@ void Throws(string name, Action action, string needle)
         m.Execute("func richer() { var xs = [1,2]\nyield\nemit(xs[0]) }");
         using var rich = m.CreateTask("richer", "rev1");
         Check("array in live coroutine", rich.Resume() == TaskStep.Yielded);
+        Check("inspect array", rich.Locals().Contains("xs="));
         Throws("cannot persist array", () => rich.Save(), "non-scalar");
         Check("failed save leaves coroutine intact", rich.Resume() == TaskStep.Completed && seen[^1] == "1");
     }
 }
 
+{
+    var config = MobiusState.DefaultConfig(0);
+    config.initial_stack_size = 32;
+    config.max_stack_size = 512;
+    config.string_pool_buckets = 1024;
+    config.global_slot_capacity = 1024;
+    using var m = new MobiusState(config);
+    m.EnableCheckpoints();
+    m.Execute("func descend(n) { if (n == 0) { yield\nreturn 0 }\nreturn 1 + descend(n-1) }\nfunc fits() { descend(20) }\nfunc over() { descend(900) }");
+    using var small = m.CreateTask("fits", "limit");
+    Check("grow register and frame stacks", small.Resume() == TaskStep.Yielded && small.Frame(18) != null);
+    using var copy = m.CreateTask("fits", "limit", small.Save().Data);
+    Check("restore small stack", copy.Resume() == TaskStep.Completed);
+    using var large = m.CreateTask("over", "limit");
+    Throws("configured limit", () => large.Resume(), "stack limit");
+    Check("recover after overflow", small.Resume() == TaskStep.Completed);
+}
 // Running code, globals and value conversion.
 using (var m = new MobiusState(workerThreads: 0))
 {

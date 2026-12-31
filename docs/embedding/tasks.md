@@ -41,6 +41,17 @@ if (task.Resume() == TaskStep.Yielded) {
   script cleanup. The C# state also disposes any remaining tasks. The host owns
   cancellation of external operations and resources.
 
+## Inspection
+
+While suspended, `task.Line(depth)` reads a source line without allocating a
+frame. `task.Frame(depth)` also returns the function name. Frame zero is the
+innermost call. A missing frame returns zero or null respectively.
+`task.Locals()` uses the compiler metadata enabled by `EnableCheckpoints`
+to display a short summary. Non-scalar values display their type.
+Inspection works independently of Save. In C use `mobius_task_frame` and
+`mobius_task_locals`, copying borrowed strings before the next inspection,
+resume or disposal.
+
 ## Persistence
 
 Saving is optional. Enable checkpoint metadata before compiling any scripts

@@ -112,8 +112,8 @@ MobiusState* state = mobius_new_state(&config);
 
 | Field                     | Type                     | Default                | Description |
 |---------------------------|--------------------------|------------------------|-------------|
-| `initial_stack_size`      | `size_t`                 | `256`                  | Reserved; not used. The register file grows as needed. |
-| `max_stack_size`          | `size_t`                 | `65536`                | Reserved; not enforced. Script recursion is limited by `max_call_depth`. |
+| `initial_stack_size` | `size_t` | `8192` | Initial register slots per execution stack, clamped to the configured maximum. Zero selects the default. |
+| `max_stack_size` | `size_t` | `0` | Register limit per execution stack. Zero imposes no configured limit. Exceeding it reports a script error. |
 | `max_call_depth`          | `size_t`                 | `200000`               | Max nesting of script function calls; deeper recursion raises a catchable "Stack overflow" error (`0` = no limit) |
 | `strict_mode`             | `bool`                   | `false`                | Enforce type annotations at runtime |
 | `warn_on_conversion`      | `bool`                   | `false`                | Warn on implicit conversions |
@@ -133,6 +133,24 @@ MobiusState* state = mobius_new_state(&config);
 ---
 
 ## Footprint
+
+Register sizes are counts of VM value slots. Each script stack starts with
+roughly one call frame per sixteen slots (at least eight, at most 512).
+Both grow as needed. A register limit includes scratch space for calls.
+Allow at least 512 slots in the limit to load a program. Native fiber stack
+sizes are separate byte counts. Call depth and register limits serve
+different purposes. Neither bounds total heap use.
+
+For a small interpreter in C#, start with the default configuration.
+
+```csharp
+var config = MobiusState.DefaultConfig(workerThreads: 0);
+config.initial_stack_size = 128;
+config.max_stack_size = 8192;
+config.string_pool_buckets = 1024;
+config.global_slot_capacity = 1024;
+using var vm = new MobiusState(config);
+```
 
 Numbers below are from a Linux x86-64 release build; exact figures vary by
 platform and compiler, but the shape holds.

@@ -82,15 +82,27 @@ public sealed unsafe partial class MobiusState : IDisposable
     private IMobiusFileSystem? _fileSystem;
 
     /// <param name="workerThreads">Extra worker threads for fibers; null keeps the default, 0 runs everything on the calling thread.</param>
-    public MobiusState(int? workerThreads = null)
+    public MobiusState(int? workerThreads = null) : this(DefaultConfig(workerThreads)) { }
+
+    public static MobiusConfig DefaultConfig(int? workerThreads = null)
     {
         MobiusConfig config;
         Native.mobius_default_config_into(&config);
         if (workerThreads.HasValue) config.max_worker_threads = workerThreads.Value;
+        return config;
+    }
+
+    /// <summary>Create an interpreter with explicit sizing. Start with DefaultConfig().</summary>
+    public MobiusState(MobiusConfig config)
+    {
         _state = Native.mobius_new_state(&config);
         if (_state == IntPtr.Zero) throw new InvalidOperationException("Could not create a Mobius state");
         _self = GCHandle.Alloc(this);
-        Native.mobius_init_stdlib(_state);
+        if (Native.mobius_init_stdlib(_state) != Native.MOBIUS_OK)
+        {
+            Dispose();
+            throw new InvalidOperationException("Could not initialize the standard library.");
+        }
         Native.mobius_set_error_handler(_state, &OnError, GCHandle.ToIntPtr(_self));
     }
 
